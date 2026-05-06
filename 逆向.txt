@@ -1,0 +1,68 @@
+# Lookdev / 逆向工程工作流
+
+## 目标
+给一张参考图（角色/物体渲染效果），反推渲染配方并在球体上施工复刻。
+不动 Sakura 路径——Sakura 留作以后再用。
+
+## 架构：双路径隔离
+
+```
+现有路径（不动）              新增路径（reverse engineering 专用）
+──────────────────            ──────────────────────────────────
+Sakura mesh                    Test sphere（已有 sphereMesh）
+fs_cube.sc                     fs_lookdev.sc（新增）
+Sakura/Cel/ModelMaterials       Lookdev tunables（独立）
+共用：3 RGB 点光 + 太阳光 + camera + view（lighting 共用以保证可比性）
+```
+
+每张参考图迭代时**只改 fs_lookdev.sc + Lookdev tunables**，Sakura 完全不碰。
+
+## Phase 0 一次性脚手架（reverse 开始前先做）
+
+| 子步 | 内容 |
+|------|------|
+| 0-1 | 新增 vs_lookdev.sc + fs_lookdev.sc baseline（Lambert + Blinn-Phong，plain albedo，**不带** B 系列特性） |
+| 0-2 | CMake shaderc 编译规则 + POST_BUILD 拷 .bin |
+| 0-3 | main.cpp 创 lookdevProgram，每帧 submit 测试球（位置由 tunable 控制） |
+| 0-4 | Tunables 加 lookdev 段：visibility / 位置 / scale / albedo 颜色 |
+| 0-5 | ImGui 加 "Lookdev" 折叠头 |
+
+跑通之后画面上 Sakura 旁边一颗光秃秃 Lambert 球——那就是反推画布。
+
+## Per-image 流程（每张图一轮）
+
+```
+R-1 READ      图 → 视觉要素清单（结构化）
+R-2 DIAGNOSE  每项打标：fs 内能搞定 / 需要 multi-pass
+R-3 PLAN      只列"shader+material 能做"的，ROI 排序
+R-4 CONFIRM   用户砍 scope
+R-5 BUILD     改 fs_lookdev.sc + Lookdev tunables，按单变量 phase 推
+R-6 TUNE      用户拖旋钮反馈，迭代
+```
+
+## In scope（shader+material 能做）
+
+- BRDF：Lambert / Half-Lambert / Wrap / Cel banded / Pre-integrated SSS LUT
+- Spec：Blinn-Phong / GGX / Kajiya-Kay aniso / Cel pop
+- Rim light（fresnel-based 或 N·V-based）
+- Fresnel-Schlick
+- 色调微调（fs 末 tonemap / saturation / contrast / gamma）
+- SSS-fake（terminator warm tint）
+- Matcap（额外 sampler，view-space N 查表）
+- Albedo 量化 / posterize / 手绘色阶映射
+
+## Out of scope（要 multi-pass 或 FBO，单独立 stage 攻坚）
+
+- 真 outline 描边（inverted-hull 第二 pass 或 post-FX 边缘检测）
+- Bloom / glow（要离屏 blur pass）
+- 真阴影（shadow map pass）
+- 反射 / 折射
+- DOF / 屏幕空间雾
+
+## 状态
+
+Phase 0 脚手架未做。等用户：
+- 先做 outline + bloom（Sakura 路径，跟 lookdev 无关），完了再回来；或
+- 直接先做 Phase 0 + 用户给第一张图
+
+注：outline 和 bloom 做完后，bloom 引入的 FBO 架构反而能让 lookdev 用上"真 outline"和"真 bloom"了——届时这份 out-of-scope 清单可以缩水。
